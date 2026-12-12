@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Baixando vídeo…</title>
+<link rel="stylesheet" href="popup.css">
+<style>
+  body { width:auto; max-height:none; display:flex; justify-content:center; padding:60px 20px; }
+  .box { width:min(560px,100%); background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:24px; }
+  h1 { font-size:17px; margin:0 0 6px; }
+  #status { color:var(--muted); margin:10px 0; word-break:break-word; }
+  .bar { height:8px; background:var(--line); border-radius:99px; overflow:hidden; }
+  .bar i { display:block; height:100%; width:0; background:var(--accent); transition:width .2s; }
+  .ok { color:var(--ok) !important; } .err { color:#ff6b6b !important; }
+</style>
+</head>
+<body>
+  <div class="box">
+    <h1 id="title">Baixando vídeo</h1>
+    <div id="status">Lendo a lista de pedaços…</div>
+    <div class="bar"><i id="bar"></i></div>
+    <p style="color:var(--muted);font-size:12px;margin-top:14px">Deixe esta aba aberta até terminar.</p>
+  </div>
+  <script src="hls.js"></script>
+</body>
+</html>
