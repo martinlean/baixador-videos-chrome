@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Baixador de Vídeos</title>
+<link rel="stylesheet" href="popup.css">
+</head>
+<body class="popup">
+  <header class="top">
+    <div class="brand">
+      <span class="logo"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M6 10l6 6 6-6M5 20h14"/></svg></span>
+      <h1>Baixador de Vídeos</h1>
+    </div>
+    <button id="openOptions" class="icon" aria-label="Ajustes" title="Ajustes">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.8 1.2V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-2.8-1.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0-1.2-2.8H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.2-2.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 2.8-1.2V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 2.8 1.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0 1.2 2.8H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+    </button>
+  </header>
+  <nav class="tabs" role="tablist">
+    <button role="tab" data-tab="videos" class="on">Vídeos <span id="cVideos" class="muted"></span></button>
+    <button role="tab" data-tab="fila">Fila <span id="cFila" class="pill" hidden></span></button>
+    <button role="tab" data-tab="lote">Lote</button>
+    <button role="tab" data-tab="hist">Histórico</button>
+  </nav>
+
+  <!-- Vídeos -->
+  <section id="tab-videos" class="pane">
+    <div class="tools">
+      <div class="row">
+        <div class="seg" role="group" aria-label="Onde procurar">
+          <button data-scope="tab" class="on">Esta aba</button>
+          <button data-scope="all">Todas as abas <span id="cTabs"></span></button>
+        </div>
+        <button id="collect" class="btn small" title="Rola a página sozinha e junta todos os vídeos">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12l7 7 7-7"/></svg>Coletar rolando</button>
+      </div>
+      <div class="row wrap">
+        <button class="chip on" data-filter="all">Todos</button>
+        <button class="chip" data-filter="video">MP4</button>
+        <button class="chip" data-filter="hls">HLS</button>
+        <button class="chip" data-filter="dash">DASH</button>
+        <button class="chip" data-filter="mse">Player</button>
+        <button class="chip" id="hideSmall">Ocultar &lt; 1 MB</button>
+        <select id="sort" aria-label="Ordenar">
+          <option value="size">Maior primeiro</option>
+          <option value="recent">Mais recente</option>
+          <option value="name">Nome</option>
+        </select>
+      </div>
+    </div>
+    <label class="selall"><input type="checkbox" id="selAll"> <span id="selInfo">Selecionar todos</span></label>
+    <div id="list" class="list"><div class="empty">Procurando vídeos…</div></div>
+    <footer class="bar">
+      <span id="footInfo" class="muted grow"></span>
+      <button id="exportLinks" class="btn small">Exportar links</button>
+      <button id="cdnSel" class="btn small">Enviar ao CDN</button>
+      <button id="dlSel" class="btn small primary">Baixar</button>
+    </footer>
+  </section>
+
+  <!-- Fila -->
+  <section id="tab-fila" class="pane" hidden>
+    <div class="tools">
+      <div class="row between"><strong id="qSummary">Fila vazia</strong><span id="qBytes" class="muted small-t"></span></div>
+      <div class="progress"><i id="qBar"></i></div>
+      <div class="row">
+        <button id="pauseAll" class="btn small">Pausar tudo</button>
+        <button id="clearDone" class="btn small">Limpar concluídos</button>
+        <label class="muted small-t push">Ao mesmo tempo
+          <select id="concurrency"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option></select></label>
+      </div>
+    </div>
+    <div id="jobs" class="list"></div>
+  </section>
+
+  <!-- Lote -->
+  <section id="tab-lote" class="pane" hidden>
+    <div class="list pad">
+      <label for="links" class="strong">Cole os links, um por linha</label>
+      <textarea id="links" spellcheck="false" placeholder="https://site.com/video.mp4&#10;https://site.com/live/master.m3u8"></textarea>
+      <div class="row">
+        <button id="pasteLinks" class="btn small">Colar da área de transferência</button>
+        <button id="openTxt" class="btn small">Abrir arquivo .txt</button>
+        <input type="file" id="txtFile" accept=".txt,.csv,text/plain" hidden>
+      </div>
+      <div class="strong">Verificação</div>
+      <div id="checks" class="checks"><div class="empty small-t">Os links aparecem aqui depois de colados.</div></div>
+      <label class="opt"><input type="checkbox" id="loteBest" checked> HLS e DASH na melhor qualidade</label>
+      <label class="opt"><input type="checkbox" id="loteCdn"> Também enviar cada vídeo ao CDN</label>
+    </div>
+    <footer class="bar">
+      <span id="loteInfo" class="muted grow"></span>
+      <button id="loteAdd" class="btn small primary" disabled>Adicionar à fila</button>
+    </footer>
+  </section>
+
+  <!-- Histórico -->
+  <section id="tab-hist" class="pane" hidden>
+    <div class="tools row">
+      <input type="search" id="hSearch" placeholder="Buscar por nome ou site" aria-label="Buscar no histórico" class="grow">
+      <button id="hCsv" class="btn small">Exportar CSV</button>
+    </div>
+    <div id="hist" class="list"></div>
+    <footer class="bar">
+      <span id="hInfo" class="muted grow"></span>
+      <button id="hClear" class="btn small">Limpar histórico</button>
+    </footer>
+  </section>
+
+  <div id="toast" class="toast" role="status"></div>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

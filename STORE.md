@@ -1,0 +1,49 @@
+# Chrome Web Store — textos e justificativas
+
+Taxa única de cadastro de desenvolvedor: US$ 5 (https://chrome.google.com/webstore/devconsole). Envie o `baixador-videos-chrome.zip` gerado com `npm run zip`.
+
+## Ficha
+
+**Nome:** Baixador de Vídeos
+
+**Resumo (até 132 caracteres):**
+Detecta e baixa vídeos das páginas em volume: MP4, HLS e DASH em MP4, fila, lote de links, coleta de feeds e envio ao seu CDN.
+
+**Descrição:**
+O Baixador de Vídeos encontra os vídeos da página que você está vendo e baixa do jeito certo, sem programas extras.
+
+• Arquivos diretos (MP4, WebM) e streaming HLS (.m3u8) e DASH (.mpd), convertidos em MP4 com o áudio junto
+• Escolha de qualidade e opção de baixar só o áudio (M4A)
+• Fila com vários downloads ao mesmo tempo, pausa, retomada e novas tentativas
+• Lote: cole uma lista de links e baixe todos
+• Coleta automática: rola feeds infinitos e junta os vídeos para baixar de uma vez
+• Botão "Baixar" sobre o vídeo e opções no menu do botão direito
+• Histórico com busca e exportação CSV; pula vídeos já baixados
+• Nomes e pastas automáticos ({site}/{data}/{titulo})
+• Envio opcional para o seu próprio CDN, com link público copiado
+
+Não baixa conteúdo protegido por DRM ou criptografia. Use apenas com conteúdo que você tem direito de baixar.
+
+**Categoria:** Ferramentas (Tools) · **Idioma:** Português (Brasil)
+
+Não cite YouTube nas imagens, no nome ou na descrição: a loja recusa extensões apresentadas como baixadores do YouTube.
+
+## Justificativas de permissões (aba "Privacidade")
+
+**Finalidade única:** detectar vídeos nas páginas abertas pelo usuário e salvá-los no computador ou no CDN configurado por ele.
+
+| Permissão | Justificativa |
+|---|---|
+| downloads | Salvar os vídeos e mostrar o arquivo na pasta. |
+| webRequest | Ver quais endereços de vídeo (MP4, m3u8, mpd) a página carrega, para listá-los. Não altera nem bloqueia requisições. |
+| host permissions (`<all_urls>`) | Os vídeos podem estar em qualquer site; é preciso ler os manifestos e segmentos para juntar o vídeo. |
+| scripting | Ligar a captura de player (MSE) só quando o usuário ativa a opção. |
+| tabs | Saber título e endereço da aba para nomear arquivos e listar vídeos de todas as abas. |
+| storage / unlimitedStorage | Guardar fila, histórico, ajustes e os pedaços capturados do player antes de juntar. |
+| contextMenus | Opções "Baixar este vídeo" no botão direito. |
+| notifications | Avisar quando um download termina (pode ser desligado). |
+| offscreen | Juntar HLS/DASH e converter para MP4 (ffmpeg.wasm) fora da página. |
+
+**Código remoto:** não. Todo o código, inclusive o ffmpeg.wasm, vem dentro do pacote.
+
+**Dados do usuário:** a extensão não coleta nem envia dados a terceiros. Só envia vídeos ao endereço de CDN que o próprio usuário configurar.
