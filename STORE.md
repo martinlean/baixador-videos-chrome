@@ -63,6 +63,6 @@ Não cite YouTube nas imagens, no nome ou na descrição: a loja recusa extensõ
 | notifications | Avisar quando um download termina (pode ser desligado). |
 | offscreen | Juntar HLS/DASH e converter para MP4 (ffmpeg.wasm) fora da página. |
 
-**Código remoto:** não. Todo o código, inclusive o ffmpeg.wasm, vem dentro do pacote.
+**Código remoto:** não. Todo o código, inclusive o ffmpeg.wasm e os players de preview (hls.js, dash.js), vem dentro do pacote.
 
 **Dados do usuário:** a extensão não coleta nem envia dados a terceiros. Só envia vídeos ao endereço de CDN que o próprio usuário configurar.

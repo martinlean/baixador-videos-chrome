@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Baixador de Vídeos",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Detecta vídeos nas páginas e baixa em volume: fila, coleta com rolagem, HLS/DASH, conversão para MP4 e envio ao seu CDN.",
   "minimum_chrome_version": "116",
   "permissions": ["downloads", "webRequest", "storage", "unlimitedStorage", "tabs", "scripting", "contextMenus", "notifications", "offscreen"],

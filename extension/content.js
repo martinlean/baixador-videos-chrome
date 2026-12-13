@@ -275,6 +275,21 @@
       if (collecting) finish('Parado por você.'); else startCollect();
       return;
     }
+    if (msg.type === 'reveal') {
+      const vids = [...document.querySelectorAll('video')];
+      const same = (u) => u && msg.url && (u === msg.url || u.split('?')[0] === msg.url.split('?')[0]);
+      let v = vids.find((x) => same(x.currentSrc) || same(x.src) || [...x.querySelectorAll('source')].some((s) => same(s.src)));
+      // Streams (HLS/DASH/player) tocam por blob: — mostra o maior vídeo da página principal
+      if (!v && msg.kind !== 'video' && TOP) v = vids.filter((x) => x.offsetWidth * x.offsetHeight > 0).sort((a, b) => b.offsetWidth * b.offsetHeight - a.offsetWidth * a.offsetHeight)[0];
+      if (!v) return;
+      v.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      const old = v.style.outline, oldOff = v.style.outlineOffset;
+      v.style.outline = '4px solid #5b8cff'; v.style.outlineOffset = '-4px';
+      setTimeout(() => { v.style.outline = old; v.style.outlineOffset = oldOff; }, 3000);
+      toast('Este é o vídeo');
+      reply({ found: true });
+      return;
+    }
     if (msg.type === 'mse-export') {
       if (!mse.has(msg.msId)) return; // outro frame responde
       exportMse(msg.msId, msg.token, msg.key).then(() => reply({ ok: true }), (e) => reply({ ok: false, error: e.message }));

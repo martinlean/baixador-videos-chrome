@@ -14,7 +14,7 @@ Para usar o CDN: ícone de engrenagem → **Integrações** → cole a senha de 
 ## O que tem
 
 **Popup (Alt+Shift+V)**
-- **Vídeos**: lista desta aba ou de todas as abas, com miniatura, duração, qualidade e tamanho. Filtros (MP4, HLS, DASH, Player), ocultar arquivos < 1 MB, ordenar, selecionar vários. Por vídeo: Baixar, CDN, Áudio (M4A), copiar link e escolher a qualidade de HLS/DASH. Rodapé: Exportar links, Enviar ao CDN, Baixar todos.
+- **Vídeos**: lista desta aba ou de todas as abas, com miniatura, duração, qualidade e tamanho. Filtros (MP4, HLS, DASH, Player), ocultar arquivos < 1 MB, ordenar, selecionar vários. Por vídeo: **▶ Ver** (player pequeno ali mesmo, para MP4, HLS e DASH; clique também na miniatura), **Na página** (rola o site até o vídeo e o destaca), Baixar, CDN, Áudio (M4A), copiar link e escolher a qualidade de HLS/DASH. Rodapé: Exportar links, Enviar ao CDN, Baixar todos.
 - **Fila**: vários downloads ao mesmo tempo (1 a 6), pausar, retomar, cancelar, tentar de novo, novas tentativas automáticas, progresso geral.
 - **Lote**: cole uma lista de links (ou abra um .txt); a extensão confere cada um e põe na fila, com opção de mandar ao CDN.
 - **Histórico**: busca, agrupado por dia, mostrar na pasta, copiar link do CDN, exportar CSV. Vídeos já baixados são pulados na próxima vez (dá para desligar).
@@ -53,3 +53,5 @@ Gera `baixador-videos-chrome.zip` para a Chrome Web Store. Textos da loja: [STOR
 
 - ffmpeg.wasm (`@ffmpeg/ffmpeg`, `@ffmpeg/core`) — MIT / núcleo do FFmpeg sob GPL‑2.0 ou posterior.
 - `@vercel/blob` — Apache‑2.0.
+- hls.js (player do preview HLS) — Apache‑2.0.
+- dash.js (player do preview DASH) — BSD‑3‑Clause.

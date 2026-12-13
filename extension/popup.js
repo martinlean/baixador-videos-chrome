@@ -99,6 +99,7 @@ async function loadItems(force = false) {
   await scanDom();
   const sig = items.map((i) => keyOf(i) + ':' + (i.size || i.bytes || 0)).join('|');
   if (force || sig !== lastSig) {
+    if (player && !force) { pendingRender = true; return; }
     lastSig = sig;
     renderList();
   }
@@ -117,6 +118,7 @@ const nameOf = (it) => (it.kind === 'mse' ? 'Vídeo do player' + (it.tracks ? ` 
 
 let thumbObserver;
 function renderList() {
+  closePlayer();
   const list = visibleItems();
   $('#cVideos').textContent = items.length || '';
   for (const k of [...selected]) if (!list.some((i) => keyOf(i) === k)) selected.delete(k);
@@ -132,19 +134,22 @@ function renderList() {
     const size = it.kind === 'mse' ? mb(it.bytes) + ' capturados' : mb(it.size);
     return `<div class="item ${selected.has(k) ? 'sel' : ''}" data-i="${i}">
       <input type="checkbox" data-sel="${i}" ${selected.has(k) ? 'checked' : ''} aria-label="Selecionar">
-      <div class="thumb" data-thumb="${i}">${icon.play}<span class="dur" hidden></span></div>
+      <div class="thumb" data-thumb="${i}" data-act="play" data-i="${i}" title="Assistir aqui">${icon.play}<span class="dur" hidden></span><span class="pbadge">${icon.play}</span></div>
       <div class="body">
         <div class="name" title="${esc(it.url || '')}">${esc(nameOf(it))}</div>
         <div class="meta"><span class="tag ${it.kind}">${esc(kl)}</span><span class="q" data-q="${i}"></span>${it.size || it.bytes ? `<span>· ${esc(size)}</span>` : ''}
           ${scope === 'all' ? `<span>· ${esc(siteOf(it.pageUrl))}</span>` : ''}${isDone ? '<span class="done-t">✓ já baixado</span>' : ''}</div>
         <div class="acts">
           <button class="btn tiny primary" data-act="dl" data-i="${i}">Baixar</button>
+          <button class="btn tiny" data-act="play" data-i="${i}" title="Assistir aqui">▶ Ver</button>
+          <button class="btn tiny" data-act="reveal" data-i="${i}" title="Rolar a página até este vídeo e destacá-lo">Na página</button>
           ${it.kind !== 'mse' || true ? `<button class="btn tiny" data-act="cdn" data-i="${i}">CDN</button>` : ''}
           <button class="btn tiny" disabled title="Em breve: conexão com o Google Drive">Drive</button>
           ${settings.offerAudio ? `<button class="btn tiny" data-act="audio" data-i="${i}" title="Baixar só o áudio (M4A)">Áudio</button>` : ''}
           ${it.url ? `<button class="btn tiny" data-act="copy" data-i="${i}" aria-label="Copiar link" title="Copiar link">${icon.copy}</button>` : ''}
         </div>
       </div>
+      <div class="player" data-player="${i}" hidden></div>
     </div>`;
   }).join('');
 
@@ -266,6 +271,8 @@ async function enqueue(list, opts = {}) {
 }
 
 async function act(action, it, btn) {
+  if (action === 'play') return togglePlayer(it, btn.closest('.item').querySelector('.player'));
+  if (action === 'reveal') return revealInPage(it);
   if (action === 'copy') return copy(it.url);
   if (action === 'dl') await enqueue([it], { force: true });
   if (action === 'cdn') await enqueue([it], { cdnOnly: true, force: true });
@@ -521,3 +528,73 @@ chrome.storage.onChanged.addListener(async (ch, area) => {
   if (last && last !== 'videos') showTab(last);
   setInterval(loadItems, 2000);
 })();
+
+
+/* ---------- Player na lista: assistir antes de baixar ---------- */
+// MP4/WebM tocam direto; HLS com hls.js e DASH com dash.js (ambos dentro do pacote, carregados só quando usados).
+let player = null, pendingRender = false;
+function closePlayer() {
+  if (!player) return;
+  try { player.destroy(); } catch {}
+  player.box.innerHTML = '';
+  player.box.hidden = true;
+  const it0 = player.box.closest('.item');
+  it0?.classList.remove('playing');
+  it0?.querySelectorAll('button[data-act="play"]').forEach((b) => (b.textContent = '▶ Ver'));
+  player = null;
+  if (pendingRender) { pendingRender = false; setTimeout(() => loadItems(true), 0); }
+}
+async function togglePlayer(it, box) {
+  if (!box) return;
+  if (player?.box === box) return closePlayer();
+  closePlayer();
+  box.hidden = false;
+  box.closest('.item').classList.add('playing');
+  box.closest('.item').querySelectorAll('button[data-act="play"]').forEach((b) => (b.textContent = '✕ Fechar'));
+  box.innerHTML = '<video controls autoplay playsinline></video><div class="pmsg"></div>';
+  const v = box.querySelector('video'), msg = box.querySelector('.pmsg');
+  const me = { box, destroy: () => { v.pause(); v.removeAttribute('src'); v.load(); } };
+  player = me;
+  const fail = (text) => {
+    if (player !== me) return;
+    v.hidden = true;
+    msg.innerHTML = `${esc(text)} <button class="btn tiny" data-reveal>Ver na página</button>`;
+    msg.querySelector('[data-reveal]').onclick = () => revealInPage(it);
+  };
+  v.addEventListener('error', () => fail('Este site não deixa tocar o vídeo fora da página.'));
+  try {
+    if (it.kind === 'mse') return fail('Vídeo capturado do player: ele só toca na página.');
+    if (streamInfo.get(it.url)?.encrypted) return fail('Vídeo protegido: não dá para tocar nem baixar.');
+    if (it.kind === 'hls') {
+      const { default: Hls } = await import('./vendor/hls.light.min.mjs');
+      if (player !== me) return;
+      if (!Hls.isSupported()) { v.src = it.url; return; }
+      const h = new Hls({ maxBufferLength: 15, xhrSetup: (x) => { x.withCredentials = true; } });
+      h.on(Hls.Events.ERROR, (_e, d) => { if (d.fatal) fail('Não foi possível tocar este stream aqui.'); });
+      h.loadSource(it.url);
+      h.attachMedia(v);
+      me.destroy = () => h.destroy();
+      return;
+    }
+    if (it.kind === 'dash') {
+      const m = await import('./vendor/dash.mediaplayer.min.js');
+      if (player !== me) return;
+      const p = (m.MediaPlayer || m.default?.MediaPlayer)().create();
+      p.initialize(v, it.url, true);
+      p.on('error', () => fail('Não foi possível tocar este stream aqui.'));
+      me.destroy = () => p.reset();
+      return;
+    }
+    v.src = it.url;
+  } catch { fail('Não foi possível tocar aqui.'); }
+}
+
+// Rola a página até o vídeo e destaca (funciona também quando o site não deixa tocar fora)
+async function revealInPage(it) {
+  const tabId = it.tabId ?? tab.id;
+  try {
+    const r = await chrome.tabs.sendMessage(tabId, { type: 'reveal', url: it.url || '', kind: it.kind });
+    await chrome.tabs.update(tabId, { active: true });
+    if (!r?.found) toast('Não achei esse vídeo visível na página', true);
+  } catch { toast('Recarregue a página e tente de novo', true); }
+}
