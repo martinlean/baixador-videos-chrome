@@ -1,5 +1,24 @@
 # Chrome Web Store — textos e justificativas
 
+## Passo a passo para publicar
+1. **Conta de desenvolvedor** (https://chrome.google.com/webstore/devconsole), com a taxa de US$ 5 paga. Em **Conta**:
+   - confirme o e-mail de contato (a loja não deixa publicar sem e-mail verificado);
+   - preencha o nome do editor;
+   - responda à declaração de **comerciante (trader)**: empresa (Digital Mastery Hub LTDA) ou pessoa física.
+2. **Novo item** → envie o `baixador-videos-chrome.zip`.
+3. Aba **Ficha da loja**: use os textos abaixo. Imagens em `store/`:
+   - ícone 128x128: já vai dentro do pacote;
+   - capturas 1280x800: `store/screenshot-1.png` a `screenshot-5.png`;
+   - ícone promocional pequeno 440x280: `store/promo-440x280.png`.
+4. Aba **Privacidade**: finalidade única e justificativas abaixo, "não usa código remoto", marque que não coleta dados e confirme as 3 declarações.
+   - URL da política de privacidade: https://tiktok-ads-console.vercel.app/extensao/privacidade
+5. Aba **Distribuição**:
+   - **Não listado** (só quem tiver o link instala; revisão costuma ser mais tranquila) ou **Público**;
+   - países: todos ou só o Brasil.
+6. **Enviar para revisão**. Com `<all_urls>`, a revisão pode levar de alguns dias a algumas semanas.
+
+Enquanto a revisão corre, dá para usar já pelo modo desenvolvedor (veja o README).
+
 Taxa única de cadastro de desenvolvedor: US$ 5 (https://chrome.google.com/webstore/devconsole). Envie o `baixador-videos-chrome.zip` gerado com `npm run zip`.
 
 ## Ficha
