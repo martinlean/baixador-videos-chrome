@@ -2,6 +2,9 @@
 // recupera capturas de player (MSE) e envia vídeos ao CDN.
 import { FFmpeg } from '@ffmpeg/ffmpeg';
 import { upload } from '@vercel/blob/client';
+import '../extension/lib/instagram.js';
+
+const IG = globalThis.BvIg;
 
 const ctl = new Map(); // id -> { paused, canceled, wake[] }
 const send = (msg) => chrome.runtime.sendMessage({ target: 'bg-event', ...msg }).catch(() => {});
@@ -34,6 +37,10 @@ chrome.runtime.onMessage.addListener((msg, _s, reply) => {
       copy(msg.text);
       reply(true);
       break;
+    case 'ig-resolve':
+      // Sem aba do Instagram aberta: tenta com os cookies do navegador.
+      IG.resolve(msg.code).then((data) => reply({ ok: true, data }), (e) => reply({ ok: false, error: e.message }));
+      return true;
   }
   return false;
 });
@@ -73,6 +80,7 @@ async function run(job, settings) {
     if (job.kind === 'hls') out = await doHls(job, settings, c, progress);
     else if (job.kind === 'dash') out = await doDash(job, settings, c, progress);
     else if (job.kind === 'mse') out = await doMse(job, settings, c, progress);
+    else if (job.kind === 'instagram') out = await doInstagram(job, settings, c, progress);
     else {
       // Vídeo direto pedindo só o áudio.
       const blob = await fetchBlob(job.url, c, (p) => progress(p * 0.7, `Baixando ${Math.round(p * 100)}%`));
@@ -91,7 +99,7 @@ async function run(job, settings) {
       if (job.audioOnly) throw new Error('o CDN aceita só vídeos, não áudio');
       cdnUrl = await toCdn(out.blob, out.ext, job, settings, c, (p) => progress(0.9 + p * 0.1, `Enviando ao CDN ${Math.round(p * 100)}%`));
     }
-    const result = { type: 'job-result', id: job.id, note: out.note || '', cdnUrl };
+    const result = { type: 'job-result', id: job.id, note: out.note || '', cdnUrl, media: out.media || null };
     if (!job.cdnOnly) {
       result.blobUrl = URL.createObjectURL(out.blob);
       result.ext = out.ext;
@@ -392,6 +400,92 @@ async function doDash(job, settings, c, progress) {
   return { blob: main.blob, ext: main.ext, note };
 }
 
+/* ---------------- Instagram ---------------- */
+
+// Baixa o reel inteiro: 1) MP4 progressivo (imagem + som) na maior resolução;
+// 2) se não houver ou não passar na conferência, o DASH do post: a melhor representação de vídeo
+// e a de áudio, cada uma inteira, juntadas sem recodificar.
+// Só devolve o arquivo se passar em verifyMedia (ffprobe abre, 1 vídeo + 1 áudio, duração do post).
+async function doInstagram(job, settings, c, progress) {
+  const ig = job.ig;
+  if (!ig) throw new Error('faltaram os dados do post do Instagram');
+  const expected = ig.duration || 0;
+  const problems = [];
+
+  for (const [i, p] of ig.progressive.slice(0, 2).entries()) {
+    await gate(c);
+    progress(0.02, `Baixando o MP4 ${p.width && p.height ? `${p.width}x${p.height}` : ''}…`);
+    let blob;
+    try {
+      blob = await fetchBlob(p.url, c, (x) => progress(0.02 + x * 0.6, `Baixando o MP4 ${Math.round(x * 100)}%`));
+    } catch (e) {
+      if (e instanceof Canceled) throw e;
+      problems.push(`MP4 ${i + 1}: ${e.message}`);
+      continue;
+    }
+    progress(0.65, 'Conferindo o arquivo…');
+    const check = await verifyMedia(blob, expected, ig.hasAudio);
+    if (check.ok) return igResult(blob, check, 'MP4 do post');
+    problems.push(`MP4 ${i + 1}: ${check.why}`);
+    if (!check.media?.audio && ig.dash) break; // MP4 sem som: o DASH tem o áudio separado
+  }
+
+  if (ig.dash) {
+    progress(0.05, 'Lendo o manifesto DASH do post…');
+    const { reps, duration } = parseMpd(ig.dash, 'https://www.instagram.com/');
+    const v = pickByQuality(reps.video, 'best');
+    const a = [...reps.audio].sort((x, y) => y.bw - x.bw)[0];
+    if (!v) throw new Error('o manifesto do post não tem vídeo');
+    const whole = async (rep, label, from, span) => {
+      // A representação é um arquivo único (SegmentBase): baixa inteiro, sem parâmetros de trecho.
+      const url = IG.stripRange(rep.base);
+      const blob = await fetchBlob(url, c, (x) => progress(from + x * span, `${label} ${Math.round(x * 100)}%`));
+      return { blob, ext: rep.mime.includes('webm') ? 'webm' : 'mp4' };
+    };
+    const video = await whole(v, `Vídeo ${v.height ? v.height + 'p' : ''}`.trim(), 0.1, a ? 0.5 : 0.7);
+    const audio = a ? await whole(a, 'Áudio', 0.6, 0.15) : null;
+    let blob = video.blob;
+    if (audio) {
+      progress(0.78, 'Juntando vídeo e áudio (sem recodificar)…');
+      blob = await ffMerge(video, audio, (x) => progress(0.78 + x * 0.1, `Juntando ${Math.round(x * 100)}%`));
+      if (!blob) throw new Error('não consegui juntar o vídeo e o áudio do post');
+    } else if (ig.hasAudio !== false) {
+      problems.push('DASH sem faixa de áudio');
+    }
+    progress(0.9, 'Conferindo o arquivo…');
+    const check = await verifyMedia(blob, expected || duration, ig.hasAudio);
+    if (check.ok) return igResult(blob, check, 'DASH do post (vídeo + áudio)');
+    problems.push(`DASH: ${check.why}`);
+  }
+  throw new Error('o vídeo do Instagram não passou na conferência: ' + (problems.join('; ') || 'o post não tem vídeo'));
+}
+
+function igResult(blob, check, via) {
+  const m = check.media;
+  const note = [`${m.duration.toFixed(1).replace('.', ',')} s`, `${m.width}x${m.height}`, `tem áudio: ${m.audio ? 'sim' : 'não'}`].join(' · ');
+  return { blob: new Blob([blob], { type: 'video/mp4' }), ext: 'mp4', note, media: { ...m, via } };
+}
+
+// Confere o arquivo com o ffprobe (ffmpeg.wasm): abre sem erro, 1 faixa de vídeo e 1 de áudio,
+// duração igual à do post (±0,5 s). hasAudio === false: o post não tem som (aceita só vídeo).
+async function verifyMedia(blob, expected, hasAudio) {
+  const p = await ffProbe(blob);
+  if (!p) return { ok: false, why: 'o ffprobe não conseguiu abrir o arquivo' };
+  const vids = p.streams.filter((s) => s.codec_type === 'video');
+  const auds = p.streams.filter((s) => s.codec_type === 'audio');
+  const duration = Number(p.format?.duration) || 0;
+  const v = vids[0] || {};
+  const media = { duration, width: Number(v.width) || 0, height: Number(v.height) || 0, audio: auds.length > 0, videoCodec: v.codec_name || '', audioCodec: auds[0]?.codec_name || '' };
+  if (p.errors.length) return { ok: false, why: 'o ffprobe acusou erro: ' + p.errors[0], media };
+  if (vids.length !== 1) return { ok: false, why: `${vids.length} faixas de vídeo (esperado 1)`, media };
+  if (hasAudio === false ? auds.length > 1 : auds.length !== 1) return { ok: false, why: `${auds.length} faixas de áudio (esperado 1)`, media };
+  if (!duration) return { ok: false, why: 'duração ilegível', media };
+  if (expected && Math.abs(duration - expected) > 0.5) {
+    return { ok: false, why: `duração ${duration.toFixed(2)} s, o post tem ${expected.toFixed(2)} s`, media };
+  }
+  return { ok: true, media };
+}
+
 /* ---------------- Captura do player (MSE) ---------------- */
 
 function idb() {
@@ -474,6 +568,32 @@ async function ffRun(inputs, args, outName, onProgress) {
     } finally {
       f.off('progress', handler);
       for (const n of [...inputs.map((i) => i[0]), outName]) await f.deleteFile(n).catch(() => {});
+    }
+  });
+}
+
+// ffprobe em JSON; errors: mensagens que ele imprimiu (com -v error, qualquer linha é erro).
+async function ffProbe(blob) {
+  return withFf(async () => {
+    const f = await ffmpeg();
+    const errors = [];
+    const onLog = ({ message }) => { if (message && message.trim()) errors.push(message.trim()); };
+    f.on('log', onLog);
+    try {
+      await f.writeFile('probe.mp4', new Uint8Array(await blob.arrayBuffer()));
+      const code = await f.ffprobe(['-v', 'error', '-show_entries', 'stream=codec_type,codec_name,width,height:format=duration', '-of', 'json', 'probe.mp4', '-o', 'probe.json']);
+      const txt = new TextDecoder().decode(await f.readFile('probe.json'));
+      const json = JSON.parse(txt || '{}');
+      // O ffprobe do ffmpeg.wasm sai com -1 mesmo quando lê o arquivo; o que vale são as mensagens
+      // de erro (com -v error, só erros são impressos) e as faixas que ele conseguiu ler.
+      const streams = json.streams || [];
+      if (!streams.length && !errors.length) errors.push(`não leu nenhuma faixa (código ${code})`);
+      return { code, streams, format: json.format || {}, errors };
+    } catch {
+      return null;
+    } finally {
+      f.off('log', onLog);
+      for (const n of ['probe.mp4', 'probe.json']) await f.deleteFile(n).catch(() => {});
     }
   });
 }

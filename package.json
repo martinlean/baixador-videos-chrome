@@ -1,12 +1,13 @@
 {
   "name": "baixador-videos-chrome",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "private": true,
   "type": "module",
   "description": "Extensão do Chrome para detectar e baixar vídeos em volume",
   "scripts": {
     "build": "node build.mjs",
-    "zip": "node build.mjs && cd extension && zip -qr ../baixador-videos-chrome.zip . -x '.*'"
+    "zip": "node build.mjs && cd extension && zip -qr ../baixador-videos-chrome.zip . -x '.*'",
+    "test": "node test/instagram.test.mjs && node test/e2e-instagram.mjs"
   },
   "devDependencies": {
     "@ffmpeg/core": "0.12.10",

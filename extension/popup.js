@@ -1,3 +1,4 @@
+import './lib/instagram.js';
 import { getSettings, saveSettings, classify, mediaKey, extFromUrl, fileLabel, siteOf, mb, esc } from './lib/common.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -24,7 +25,7 @@ async function copy(text, label = 'Link copiado!') {
   try { await navigator.clipboard.writeText(text); toast(label); } catch { await send({ type: 'copy', text }); toast(label); }
 }
 const keyOf = (it) => it.url || it.msId;
-const kindLabel = { video: null, hls: 'HLS', dash: 'DASH', mse: 'Player' };
+const kindLabel = { video: null, hls: 'HLS', dash: 'DASH', mse: 'Player', instagram: 'Instagram' };
 const icon = {
   play: '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>',
   copy: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>',
@@ -114,7 +115,7 @@ function visibleItems() {
   if (sort === 'name') list.sort((a, b) => nameOf(a).localeCompare(nameOf(b)));
   return list;
 }
-const nameOf = (it) => (it.kind === 'mse' ? 'Vídeo do player' + (it.tracks ? ` (${it.tracks} faixas)` : '') : fileLabel(it.url));
+const nameOf = (it) => (it.kind === 'instagram' ? `Post ${it.code || ''} (vídeo inteiro, com som)` : it.kind === 'mse' ? 'Vídeo do player' + (it.tracks ? ` (${it.tracks} faixas)` : '') : fileLabel(it.url));
 
 let thumbObserver;
 function renderList() {
@@ -246,7 +247,7 @@ async function dashInfo(url) {
 }
 
 function payload(it) {
-  const p = { url: it.url, kind: it.kind, size: it.size || 0, contentType: it.contentType || '', title: it.title || tab.title, pageUrl: it.pageUrl || tab.url, tabId: it.tabId ?? tab.id, frameId: it.frameId ?? 0, msId: it.msId || '' };
+  const p = { url: it.url, kind: it.kind, size: it.size || 0, contentType: it.contentType || '', title: it.title || tab.title, pageUrl: it.pageUrl || tab.url, tabId: it.tabId ?? tab.id, frameId: it.frameId ?? 0, msId: it.msId || '', code: it.code || '' };
   const info = streamInfo.get(it.url);
   if (info?.variants?.length) {
     const v = info.variants[info.chosen ?? 0];
@@ -391,6 +392,9 @@ $('#txtFile').onchange = async (e) => {
 };
 
 async function probe(url) {
+  const igCode = globalThis.BvIg.codeFromUrl(url);
+  if (igCode) return { kind: 'instagram', ok: true, code: igCode };
+  if (globalThis.BvIg.isFragment(url)) return { ok: false, why: 'trecho do player do Instagram: cole o link do reel' };
   const k = classify(url);
   if (k) return { kind: k, ok: true };
   try {
@@ -444,7 +448,7 @@ $('#loteAdd').onclick = async () => {
   const ok = checked.filter((c) => c.ok);
   const toCdn = $('#loteCdn').checked;
   if (toCdn && !settings.cdnPassword) return toast('Configure a senha do CDN nos Ajustes.', true);
-  const list = ok.map((c) => ({ url: c.url, kind: c.kind, size: c.size || 0, contentType: c.contentType || '', title: fileLabel(c.url).replace(/\.[a-z0-9]+$/i, ''), pageUrl: c.url, quality: $('#loteBest').checked ? 'best' : '' }));
+  const list = ok.map((c) => ({ url: c.url, kind: c.kind, size: c.size || 0, contentType: c.contentType || '', title: fileLabel(c.url).replace(/\.[a-z0-9]+$/i, ''), pageUrl: c.url, code: c.code || '', quality: $('#loteBest').checked ? 'best' : '' }));
   const r = await send({ type: 'enqueue', items: list, opts: { toCdn } });
   toast(`${r.added} na fila` + (r.skipped ? ` · ${r.skipped} pulado(s)` : ''));
   if (r.added) showTab('fila');
@@ -479,7 +483,7 @@ function renderHistory() {
     const time = new Date(h.date).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
     html += `<div class="hrow">
       <div class="grow"><div class="name" title="${esc(h.name)}">${esc(h.name.split('/').pop())}</div>
-      <div class="detail">${esc(h.site)} · ${[mb(h.size), time].filter(Boolean).join(' · ')}</div></div>
+      <div class="detail">${esc(h.site)} · ${[mb(h.size), h.media ? `${String(h.media.duration.toFixed(1)).replace('.', ',')} s · ${h.media.width}x${h.media.height} · tem áudio: ${h.media.audio ? 'sim' : 'não'}` : '', time].filter(Boolean).join(' · ')}</div></div>
       ${h.cdnUrl ? `<button class="badge" data-hcdn="${i}" title="Copiar link do CDN">NO CDN</button>` : ''}
       ${h.downloadId ? `<button class="icon" data-hopen="${i}" aria-label="Mostrar na pasta" title="Mostrar na pasta">${icon.folder}</button>` : ''}
       ${h.url ? `<button class="icon" data-hcopy="${i}" aria-label="Copiar link de origem" title="Copiar link de origem">${icon.copy}</button>` : ''}
@@ -564,6 +568,7 @@ async function togglePlayer(it, box) {
   v.addEventListener('error', () => fail('Este site não deixa tocar o vídeo fora da página.'));
   try {
     if (it.kind === 'mse') return fail('Vídeo capturado do player: ele só toca na página.');
+    if (it.kind === 'instagram') return fail('Post do Instagram: ele toca na página. Baixe para assistir aqui.');
     if (streamInfo.get(it.url)?.encrypted) return fail('Vídeo protegido: não dá para tocar nem baixar.');
     if (it.kind === 'hls') {
       const { default: Hls } = await import('./vendor/hls.light.min.mjs');

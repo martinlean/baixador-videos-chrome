@@ -6827,7 +6827,180 @@ function isAbsoluteUrl(url) {
   }
 }
 
+// extension/lib/instagram.js
+(() => {
+  if (globalThis.BvIg) return;
+  const APP_ID = "936619743392459";
+  const HOST = /(^|\.)instagram\.com$/i;
+  const CDN = /(^|\.)(cdninstagram\.com|fbcdn\.net)$/i;
+  const ALPHA = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+  const isIgPage = (url) => {
+    try {
+      return HOST.test(new URL(url).hostname);
+    } catch {
+      return false;
+    }
+  };
+  function codeFromUrl(url) {
+    try {
+      const u = new URL(url, "https://www.instagram.com/");
+      if (!HOST.test(u.hostname)) return null;
+      const m = u.pathname.match(/\/(?:reels?|p|tv)\/([A-Za-z0-9_-]{5,})/);
+      return m ? m[1] : null;
+    } catch {
+      return null;
+    }
+  }
+  function isFragment(url) {
+    try {
+      const u = new URL(url);
+      return CDN.test(u.hostname) && (u.searchParams.has("bytestart") || u.searchParams.has("byteend"));
+    } catch {
+      return false;
+    }
+  }
+  function stripRange(url) {
+    try {
+      const u = new URL(url);
+      u.searchParams.delete("bytestart");
+      u.searchParams.delete("byteend");
+      return u.href;
+    } catch {
+      return url;
+    }
+  }
+  function codeToId(code) {
+    let id = 0n;
+    for (const ch of String(code).slice(0, 11)) {
+      const v = ALPHA.indexOf(ch);
+      if (v < 0) return null;
+      id = id * 64n + BigInt(v);
+    }
+    return id.toString();
+  }
+  function findMedia(root, code) {
+    const seen = /* @__PURE__ */ new Set();
+    const stack = [root];
+    let fallback = null;
+    while (stack.length) {
+      const o = stack.pop();
+      if (!o || typeof o !== "object" || seen.has(o)) continue;
+      seen.add(o);
+      const hasVideo = Array.isArray(o.video_versions) || typeof o.video_url === "string" || typeof o.video_dash_manifest === "string" || o.dash_info;
+      if (hasVideo) {
+        const c = o.code || o.shortcode;
+        if (c === code) return normalize(o, code);
+        if (!c && !fallback) fallback = o;
+      }
+      if ((o.code === code || o.shortcode === code) && !hasVideo) {
+        const kids2 = o.carousel_media || o.edge_sidecar_to_children?.edges?.map((e) => e.node) || [];
+        const v = kids2.find((k) => Array.isArray(k?.video_versions) || k?.video_url);
+        if (v) return normalize({ ...v, code }, code);
+      }
+      for (const k in o) {
+        const v = o[k];
+        if (v && typeof v === "object") stack.push(v);
+      }
+    }
+    return fallback && !code ? normalize(fallback, code) : null;
+  }
+  function normalize(o, code) {
+    const progressive = [];
+    for (const v of o.video_versions || []) {
+      if (v?.url) progressive.push({ url: v.url, width: Number(v.width) || 0, height: Number(v.height) || 0 });
+    }
+    if (typeof o.video_url === "string") {
+      const d = o.dimensions || {};
+      progressive.push({ url: o.video_url, width: Number(d.width) || 0, height: Number(d.height) || 0 });
+    }
+    progressive.sort((a, b) => b.width * b.height - a.width * a.height);
+    const dash = o.video_dash_manifest || o.dash_info?.video_dash_manifest || "";
+    const duration = Number(o.video_duration) || 0;
+    const hasAudio = typeof o.has_audio === "boolean" ? o.has_audio : null;
+    const title = (o.caption?.text || o.edge_media_to_caption?.edges?.[0]?.node?.text || "").slice(0, 80);
+    const user = o.user?.username || o.owner?.username || "";
+    if (!progressive.length && !dash) return null;
+    return { code: code || o.code || o.shortcode || "", progressive, dash, duration, hasAudio, title, user };
+  }
+  function fromHtml(html, code) {
+    const re = /<script[^>]*type="application\/(?:json|ld\+json)"[^>]*>([\s\S]*?)<\/script>/gi;
+    let m;
+    while (m = re.exec(html)) {
+      const t = m[1];
+      if (!t.includes(code) || !/video_versions|video_url|video_dash_manifest/.test(t)) continue;
+      try {
+        const r = findMedia(JSON.parse(t), code);
+        if (r) return r;
+      } catch {
+      }
+    }
+    return null;
+  }
+  function fromDocument(doc, code) {
+    for (const s of doc.querySelectorAll('script[type="application/json"]')) {
+      const t = s.textContent || "";
+      if (!t.includes(code) || !/video_versions|video_url|video_dash_manifest/.test(t)) continue;
+      try {
+        const r = findMedia(JSON.parse(t), code);
+        if (r) return r;
+      } catch {
+      }
+    }
+    return null;
+  }
+  async function resolve(code, { doc, fetchFn = fetch, base = "https://www.instagram.com" } = {}) {
+    const tries = [];
+    if (doc) {
+      const r = fromDocument(doc, code);
+      if (r) return { ...r, via: "p\xE1gina" };
+    }
+    const headers = { "X-IG-App-ID": APP_ID, "X-Requested-With": "XMLHttpRequest", Accept: "application/json" };
+    const id = codeToId(code);
+    if (id) {
+      try {
+        const res = await fetchFn(`${base}/api/v1/media/${id}/info/`, { credentials: "include", headers });
+        if (res.ok) {
+          const r = findMedia(await res.json(), code);
+          if (r) return { ...r, via: "api" };
+        }
+        tries.push("api " + res.status);
+      } catch (e) {
+        tries.push("api " + e.message);
+      }
+    }
+    try {
+      const res = await fetchFn(`${base}/p/${code}/?__a=1&__d=dis`, { credentials: "include", headers });
+      if (res.ok) {
+        const text = await res.text();
+        try {
+          const r = findMedia(JSON.parse(text), code);
+          if (r) return { ...r, via: "json" };
+        } catch {
+        }
+      }
+      tries.push("json " + res.status);
+    } catch (e) {
+      tries.push("json " + e.message);
+    }
+    try {
+      const res = await fetchFn(`${base}/reel/${code}/`, { credentials: "include", headers: { Accept: "text/html" } });
+      if (res.ok) {
+        const r = fromHtml(await res.text(), code);
+        if (r) return { ...r, via: "html" };
+      }
+      tries.push("html " + res.status);
+    } catch (e) {
+      tries.push("html " + e.message);
+    }
+    const err = new Error("n\xE3o achei o v\xEDdeo do post no Instagram (entre na sua conta e abra o reel) [" + tries.join(", ") + "]");
+    err.tries = tries;
+    throw err;
+  }
+  globalThis.BvIg = { APP_ID, isIgPage, codeFromUrl, isFragment, stripRange, codeToId, findMedia, fromHtml, fromDocument, resolve };
+})();
+
 // src/offscreen.js
+var IG = globalThis.BvIg;
 var ctl = /* @__PURE__ */ new Map();
 var send = (msg) => chrome.runtime.sendMessage({ target: "bg-event", ...msg }).catch(() => {
 });
@@ -6866,6 +7039,9 @@ chrome.runtime.onMessage.addListener((msg, _s, reply) => {
       copy(msg.text);
       reply(true);
       break;
+    case "ig-resolve":
+      IG.resolve(msg.code).then((data) => reply({ ok: true, data }), (e) => reply({ ok: false, error: e.message }));
+      return true;
   }
   return false;
 });
@@ -6901,6 +7077,7 @@ async function run(job, settings) {
     if (job.kind === "hls") out = await doHls(job, settings, c, progress);
     else if (job.kind === "dash") out = await doDash(job, settings, c, progress);
     else if (job.kind === "mse") out = await doMse(job, settings, c, progress);
+    else if (job.kind === "instagram") out = await doInstagram(job, settings, c, progress);
     else {
       const blob = await fetchBlob(job.url, c, (p) => progress(p * 0.7, `Baixando ${Math.round(p * 100)}%`));
       out = { blob, ext: extOf(job.url, blob.type) };
@@ -6916,7 +7093,7 @@ async function run(job, settings) {
       if (job.audioOnly) throw new Error("o CDN aceita s\xF3 v\xEDdeos, n\xE3o \xE1udio");
       cdnUrl = await toCdn(out.blob, out.ext, job, settings, c, (p) => progress(0.9 + p * 0.1, `Enviando ao CDN ${Math.round(p * 100)}%`));
     }
-    const result = { type: "job-result", id: job.id, note: out.note || "", cdnUrl };
+    const result = { type: "job-result", id: job.id, note: out.note || "", cdnUrl, media: out.media || null };
     if (!job.cdnOnly) {
       result.blobUrl = URL.createObjectURL(out.blob);
       result.ext = out.ext;
@@ -7203,6 +7380,78 @@ async function doDash(job, settings, c, progress) {
   }
   return { blob: main.blob, ext: main.ext, note };
 }
+async function doInstagram(job, settings, c, progress) {
+  const ig = job.ig;
+  if (!ig) throw new Error("faltaram os dados do post do Instagram");
+  const expected = ig.duration || 0;
+  const problems = [];
+  for (const [i, p] of ig.progressive.slice(0, 2).entries()) {
+    await gate(c);
+    progress(0.02, `Baixando o MP4 ${p.width && p.height ? `${p.width}x${p.height}` : ""}\u2026`);
+    let blob;
+    try {
+      blob = await fetchBlob(p.url, c, (x) => progress(0.02 + x * 0.6, `Baixando o MP4 ${Math.round(x * 100)}%`));
+    } catch (e) {
+      if (e instanceof Canceled) throw e;
+      problems.push(`MP4 ${i + 1}: ${e.message}`);
+      continue;
+    }
+    progress(0.65, "Conferindo o arquivo\u2026");
+    const check2 = await verifyMedia(blob, expected, ig.hasAudio);
+    if (check2.ok) return igResult(blob, check2, "MP4 do post");
+    problems.push(`MP4 ${i + 1}: ${check2.why}`);
+    if (!check2.media?.audio && ig.dash) break;
+  }
+  if (ig.dash) {
+    progress(0.05, "Lendo o manifesto DASH do post\u2026");
+    const { reps, duration } = parseMpd(ig.dash, "https://www.instagram.com/");
+    const v = pickByQuality(reps.video, "best");
+    const a = [...reps.audio].sort((x, y) => y.bw - x.bw)[0];
+    if (!v) throw new Error("o manifesto do post n\xE3o tem v\xEDdeo");
+    const whole = async (rep, label, from, span) => {
+      const url = IG.stripRange(rep.base);
+      const blob2 = await fetchBlob(url, c, (x) => progress(from + x * span, `${label} ${Math.round(x * 100)}%`));
+      return { blob: blob2, ext: rep.mime.includes("webm") ? "webm" : "mp4" };
+    };
+    const video = await whole(v, `V\xEDdeo ${v.height ? v.height + "p" : ""}`.trim(), 0.1, a ? 0.5 : 0.7);
+    const audio = a ? await whole(a, "\xC1udio", 0.6, 0.15) : null;
+    let blob = video.blob;
+    if (audio) {
+      progress(0.78, "Juntando v\xEDdeo e \xE1udio (sem recodificar)\u2026");
+      blob = await ffMerge(video, audio, (x) => progress(0.78 + x * 0.1, `Juntando ${Math.round(x * 100)}%`));
+      if (!blob) throw new Error("n\xE3o consegui juntar o v\xEDdeo e o \xE1udio do post");
+    } else if (ig.hasAudio !== false) {
+      problems.push("DASH sem faixa de \xE1udio");
+    }
+    progress(0.9, "Conferindo o arquivo\u2026");
+    const check2 = await verifyMedia(blob, expected || duration, ig.hasAudio);
+    if (check2.ok) return igResult(blob, check2, "DASH do post (v\xEDdeo + \xE1udio)");
+    problems.push(`DASH: ${check2.why}`);
+  }
+  throw new Error("o v\xEDdeo do Instagram n\xE3o passou na confer\xEAncia: " + (problems.join("; ") || "o post n\xE3o tem v\xEDdeo"));
+}
+function igResult(blob, check2, via) {
+  const m = check2.media;
+  const note = [`${m.duration.toFixed(1).replace(".", ",")} s`, `${m.width}x${m.height}`, `tem \xE1udio: ${m.audio ? "sim" : "n\xE3o"}`].join(" \xB7 ");
+  return { blob: new Blob([blob], { type: "video/mp4" }), ext: "mp4", note, media: { ...m, via } };
+}
+async function verifyMedia(blob, expected, hasAudio) {
+  const p = await ffProbe(blob);
+  if (!p) return { ok: false, why: "o ffprobe n\xE3o conseguiu abrir o arquivo" };
+  const vids = p.streams.filter((s) => s.codec_type === "video");
+  const auds = p.streams.filter((s) => s.codec_type === "audio");
+  const duration = Number(p.format?.duration) || 0;
+  const v = vids[0] || {};
+  const media = { duration, width: Number(v.width) || 0, height: Number(v.height) || 0, audio: auds.length > 0, videoCodec: v.codec_name || "", audioCodec: auds[0]?.codec_name || "" };
+  if (p.errors.length) return { ok: false, why: "o ffprobe acusou erro: " + p.errors[0], media };
+  if (vids.length !== 1) return { ok: false, why: `${vids.length} faixas de v\xEDdeo (esperado 1)`, media };
+  if (hasAudio === false ? auds.length > 1 : auds.length !== 1) return { ok: false, why: `${auds.length} faixas de \xE1udio (esperado 1)`, media };
+  if (!duration) return { ok: false, why: "dura\xE7\xE3o ileg\xEDvel", media };
+  if (expected && Math.abs(duration - expected) > 0.5) {
+    return { ok: false, why: `dura\xE7\xE3o ${duration.toFixed(2)} s, o post tem ${expected.toFixed(2)} s`, media };
+  }
+  return { ok: true, media };
+}
 function idb() {
   return new Promise((res, rej) => {
     const r = indexedDB.open("baixador", 1);
@@ -7280,6 +7529,31 @@ async function ffRun(inputs, args, outName, onProgress) {
     } finally {
       f.off("progress", handler);
       for (const n of [...inputs.map((i) => i[0]), outName]) await f.deleteFile(n).catch(() => {
+      });
+    }
+  });
+}
+async function ffProbe(blob) {
+  return withFf(async () => {
+    const f = await ffmpeg();
+    const errors = [];
+    const onLog = ({ message: message2 }) => {
+      if (message2 && message2.trim()) errors.push(message2.trim());
+    };
+    f.on("log", onLog);
+    try {
+      await f.writeFile("probe.mp4", new Uint8Array(await blob.arrayBuffer()));
+      const code = await f.ffprobe(["-v", "error", "-show_entries", "stream=codec_type,codec_name,width,height:format=duration", "-of", "json", "probe.mp4", "-o", "probe.json"]);
+      const txt = new TextDecoder().decode(await f.readFile("probe.json"));
+      const json = JSON.parse(txt || "{}");
+      const streams = json.streams || [];
+      if (!streams.length && !errors.length) errors.push(`n\xE3o leu nenhuma faixa (c\xF3digo ${code})`);
+      return { code, streams, format: json.format || {}, errors };
+    } catch {
+      return null;
+    } finally {
+      f.off("log", onLog);
+      for (const n of ["probe.mp4", "probe.json"]) await f.deleteFile(n).catch(() => {
       });
     }
   });

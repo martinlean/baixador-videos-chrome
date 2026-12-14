@@ -73,6 +73,7 @@
         let abs;
         try { abs = new URL(u, location.href).href; } catch { continue; }
         if (!/^https?:/i.test(abs)) continue;
+        if (globalThis.BvIg?.isFragment(abs)) continue; // trecho do player do Instagram, não o vídeo
         if (reported.has(abs)) { if (collecting) repeated.add(abs); continue; }
         reported.add(abs);
         fresh.push({ url: abs, kind: /\.m3u8(\?|$)/i.test(abs) ? 'hls' : /\.mpd(\?|$)/i.test(abs) ? 'dash' : 'video', source: 'dom' });
@@ -82,6 +83,35 @@
     return fresh.length;
   }
   setInterval(() => { if (document.visibilityState === 'visible' && document.querySelector('video')) scanDom(); }, 4000);
+
+  /* ---------- Instagram: registra o post (código), não os pedaços do player ---------- */
+  const IG = globalThis.BvIg && BvIg.isIgPage(location.href) ? BvIg : null;
+  const igSeen = new Set();
+  // Código do post de um vídeo: o link /p/ ou /reel/ mais próximo; senão o endereço da página.
+  function igCodeFor(v) {
+    for (let el = v; el && el !== document.body; el = el.parentElement) {
+      const a = el.querySelector?.('a[href*="/reel/"], a[href*="/p/"], a[href*="/reels/"], a[href*="/tv/"]');
+      if (a) { const c = IG.codeFromUrl(a.href); if (c) return c; }
+      if (el.tagName === 'ARTICLE') break;
+    }
+    return IG.codeFromUrl(location.href);
+  }
+  function scanIg() {
+    if (!IG) return;
+    const codes = new Set();
+    const own = IG.codeFromUrl(location.href);
+    if (own) codes.add(own);
+    document.querySelectorAll('video').forEach((v) => { const c = igCodeFor(v); if (c) codes.add(c); });
+    const fresh = [...codes].filter((c) => !igSeen.has(c)).map((c) => {
+      igSeen.add(c);
+      return { url: `https://www.instagram.com/reel/${c}/`, kind: 'instagram', code: c, source: 'ig' };
+    });
+    if (fresh.length) send({ type: 'add-media', items: fresh });
+  }
+  if (IG) {
+    setInterval(() => { if (document.visibilityState === 'visible') scanIg(); }, 2500);
+    setTimeout(scanIg, 1200);
+  }
   setTimeout(scanDom, 1500);
 
   /* ---------- Botão flutuante ---------- */
@@ -123,7 +153,9 @@
       e.preventDefault();
       e.stopPropagation();
       const src = current.currentSrc || current.src || '';
-      const r = await send({ type: 'download-element', src, opts: b.dataset.a === 'cdn' ? { cdnOnly: true, force: true } : {} });
+      const igCode = IG ? igCodeFor(current) : null;
+      if (igCode) scanIg();
+      const r = await send({ type: 'download-element', src, igCode, opts: b.dataset.a === 'cdn' ? { cdnOnly: true, force: true } : {} });
       b.textContent = r?.added ? '✓' : b.textContent;
     });
   };
@@ -170,6 +202,7 @@
       rounds++;
       await sleep(settings.collectDelay);
       scanDom();
+      scanIg();
       collectCount = (await send({ type: 'tab-count' })) || 0;
       p.querySelector('.n').textContent = collectCount;
       p.querySelector('.r').textContent = rounds;
@@ -289,6 +322,12 @@
       toast('Este é o vídeo');
       reply({ found: true });
       return;
+    }
+    if (msg.type === 'ig-resolve') {
+      if (!TOP || !IG) return;
+      IG.resolve(msg.code, { doc: IG.codeFromUrl(location.href) === msg.code ? document : null })
+        .then((r) => reply({ ok: true, data: r }), (e) => reply({ ok: false, error: e.message }));
+      return true;
     }
     if (msg.type === 'mse-export') {
       if (!mse.has(msg.msId)) return; // outro frame responde

@@ -1,5 +1,6 @@
 // Baixador de Vídeos — service worker.
 // Detecta vídeos, mantém a fila de downloads, o histórico, os menus e os atalhos.
+import './lib/instagram.js';
 import { getSettings, classify, mediaKey, extFromUrl, fileLabel, siteOf, buildName, uid, mb } from './lib/common.js';
 
 /* ---------------- Detecção ---------------- */
@@ -54,6 +55,9 @@ chrome.webRequest.onHeadersReceived.addListener(
   (d) => {
     if (d.tabId < 0 || d.method !== 'GET' || d.statusCode >= 400) return;
     if (!/^https?:/i.test(d.url)) return;
+    // Instagram/Facebook: o player busca o vídeo em trechos (bytestart/byteend). Um trecho não é o vídeo;
+    // o post entra pelo content script (tipo "instagram") e é baixado inteiro a partir dos dados da página.
+    if (globalThis.BvIg.isFragment(d.url)) return;
     const ct = header(d.responseHeaders, 'content-type');
     const kind = classify(d.url, ct);
     if (!kind) return;
@@ -109,14 +113,16 @@ async function enqueue(items, opts = {}) {
     if ((s.skipDownloaded && already) || queuedKeys.has(mode(opts) + key)) { skipped++; return; }
     queuedKeys.add(mode(opts) + key);
     const site = siteOf(it.pageUrl || it.url);
-    const name = buildName(s.template, {
+    let name = buildName(s.template, {
       site, title: it.title, fileName: it.fileName || fileLabel(it.url || ''), n: i + 1, quality: it.qualityLabel || '',
     });
+    // Instagram: o arquivo leva o código do post (ex.: DeHG6EOIMbm.mp4), na pasta do modelo.
+    if (it.kind === 'instagram' && it.code) name = [...name.split('/').slice(0, -1), it.code].join('/');
     jobs.push({
       id: uid(), url: it.url || '', kind: it.kind || 'video', title: it.title || '', pageUrl: it.pageUrl || '',
       site, name, contentType: it.contentType || '', size: it.size || 0,
       variantUrl: it.variantUrl || '', quality: it.quality || '', qualityLabel: it.qualityLabel || '',
-      msId: it.msId || '', tabId: it.tabId ?? null, frameId: it.frameId ?? 0,
+      msId: it.msId || '', code: it.code || '', tabId: it.tabId ?? null, frameId: it.frameId ?? 0,
       toCdn: !!opts.toCdn, cdnOnly: !!opts.cdnOnly, audioOnly: !!opts.audioOnly,
       status: 'queued', progress: 0, detail: 'Aguardando vaga', attempts: 0, createdAt: Date.now(),
     });
@@ -169,6 +175,11 @@ async function startJob(j, s) {
     saveJobs();
     await exportMse(j);
   }
+  if (j.kind === 'instagram') {
+    j.detail = 'Lendo os dados do post…';
+    saveJobs();
+    j.ig = await resolveIg(j);
+  }
   await offscreen({ type: 'process', job: j, settings: s });
 }
 
@@ -208,7 +219,7 @@ async function finishIfDone(j) {
   hist.unshift({
     id: j.id, url: j.url, key: mediaKey(j.url || j.msId), name: j.savedAs || j.name, site: j.site, pageUrl: j.pageUrl,
     size: j.finalSize || j.size || 0, date: Date.now(), downloadId: j.downloadId || j.blobDownloadId || null,
-    cdnUrl: j.cdnUrl || '', kind: j.kind, title: j.title,
+    cdnUrl: j.cdnUrl || '', kind: j.kind, title: j.title, media: j.media || null,
   });
   await chrome.storage.local.set({ history: hist.slice(0, 5000) });
 
@@ -368,6 +379,7 @@ async function onOffscreenEvent(msg) {
     saveJobs();
   } else if (msg.type === 'job-result') {
     if (msg.note) j.note = msg.note;
+    if (msg.media) j.media = msg.media;
     if (msg.cdnUrl) { j.cdnUrl = msg.cdnUrl; j.cdnDone = true; }
     if (msg.uploadOnly) {
       j.cdnDone = true;
@@ -395,6 +407,28 @@ async function onOffscreenEvent(msg) {
     }
     fail(j, msg.error);
   }
+}
+
+/* ---------------- Instagram ---------------- */
+
+// Pede os dados do post à aba do Instagram (usa a sessão logada); se a aba não responder,
+// tenta pelo documento offscreen, que também manda os cookies do navegador.
+async function resolveIg(j) {
+  const code = j.code || globalThis.BvIg.codeFromUrl(j.url || j.pageUrl);
+  if (!code) throw new Error('não achei o código do post do Instagram');
+  j.code = code;
+  const errors = [];
+  const tabs = [];
+  if (j.tabId != null) tabs.push(j.tabId);
+  for (const t of await chrome.tabs.query({ url: '*://*.instagram.com/*' }).catch(() => [])) if (!tabs.includes(t.id)) tabs.push(t.id);
+  for (const tabId of tabs) {
+    const r = await chrome.tabs.sendMessage(tabId, { type: 'ig-resolve', code }, { frameId: 0 }).catch((e) => ({ ok: false, error: e.message }));
+    if (r?.ok) return r.data;
+    if (r?.error) errors.push(r.error);
+  }
+  const r = await offscreen({ type: 'ig-resolve', code }).catch((e) => ({ ok: false, error: e.message }));
+  if (r?.ok) return r.data;
+  throw new Error(r?.error || errors[0] || 'não consegui ler o post do Instagram');
 }
 
 /* ---------------- Captura de players (MSE) ---------------- */
@@ -426,7 +460,12 @@ async function syncMseHook() {
 
 /* ---------------- Escolha do vídeo principal ---------------- */
 
-function bestItem(items, src) {
+function bestItem(items, src, igCode) {
+  const igs = items.filter((i) => i.kind === 'instagram');
+  if (igs.length) {
+    return (igCode && igs.find((i) => i.code === igCode)) || (igCode ? { url: `https://www.instagram.com/reel/${igCode}/`, kind: 'instagram', code: igCode } : igs[igs.length - 1]);
+  }
+  if (igCode) return { url: `https://www.instagram.com/reel/${igCode}/`, kind: 'instagram', code: igCode };
   if (src && /^https?:/i.test(src)) {
     const exact = items.find((i) => i.url === src);
     return exact || { url: src, kind: classify(src) || 'video', size: 0 };
@@ -466,7 +505,7 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
     const all = items.map((i) => ({ ...i, title: tab.title, pageUrl: tab.url, tabId: tab.id }));
     return report(tab, await enqueue(all));
   }
-  const item = bestItem(items, info.srcUrl);
+  const item = bestItem(items, info.srcUrl, globalThis.BvIg.codeFromUrl(tab.url));
   if (info.menuItemId === 'copy-video') {
     if (item?.url) copyText(item.url);
     return;
@@ -478,7 +517,7 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
 chrome.commands.onCommand.addListener(async (cmd, tab) => {
   tab = tab || (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
   if (!tab) return;
-  if (cmd === 'download-main') report(tab, await enqueueFromTab(tab, bestItem(await tabItems(tab.id))));
+  if (cmd === 'download-main') report(tab, await enqueueFromTab(tab, bestItem(await tabItems(tab.id), '', globalThis.BvIg.codeFromUrl(tab.url))));
   if (cmd === 'toggle-collect') chrome.tabs.sendMessage(tab.id, { type: 'toggle-collect' }).catch(() => {});
 });
 
@@ -517,7 +556,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     'job-action': () => jobAction(msg.id, msg.action),
     'jobs-action': () => jobsAction(msg.action),
     'copy': () => copyText(msg.text),
-    'add-media': () => addMedia(tabId, (msg.items || []).map((i) => ({ ...i, frameId: sender.frameId }))).then(() => true),
+    'add-media': () => addMedia(tabId, (msg.items || []).filter((i) => !(i.url && globalThis.BvIg.isFragment(i.url))).map((i) => ({ ...i, frameId: sender.frameId }))).then(() => true),
     'tab-count': async () => (await tabItems(tabId)).length,
     'enqueue-tab-all': async () => {
       const tab = sender.tab;
@@ -526,7 +565,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     },
     'download-element': async () => {
       const tab = sender.tab;
-      const item = bestItem(await tabItems(tab.id), msg.src);
+      const item = bestItem(await tabItems(tab.id), msg.src, msg.igCode);
       const r = await enqueueFromTab(tab, item && { ...item, frameId: item.frameId ?? sender.frameId }, msg.opts || {});
       report(tab, r);
       return r;
